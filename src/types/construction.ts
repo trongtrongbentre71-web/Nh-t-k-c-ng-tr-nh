@@ -6,6 +6,8 @@ export type UserRole =
   | 'cdt_tvgs'
   | 'chi_xem';
 
+export type CdeZone = 'wip' | 'shared' | 'published' | 'archived';
+
 export type WorkItemStatus =
   | 'chua_bat_dau'
   | 'dang_thi_cong'
@@ -16,6 +18,7 @@ export type WorkItemStatus =
 export type DocWorkflowStatus =
   | 'nhap'
   | 'gui_kiem_tra'
+  | 'cho_duyet'
   | 'yeu_cau_sua'
   | 'duyet_noi_bo'
   | 'phat_hanh';
@@ -59,6 +62,43 @@ export type VerificationStatus =
 
 export type ChecklistStatus = 'da_co' | 'chua_co' | 'can_sua';
 
+export type IssueCategory = 'an_toan' | 'chat_luong' | 'thiet_ke_rfi' | 'tien_do';
+export type IssuePriority = 'thap' | 'trung_binh' | 'cao' | 'khan_cap';
+export type IssueWorkflowStatus = 'mo' | 'da_khac_phuc' | 'da_dong';
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actorName: string;
+  actorEmail?: string;
+  actorRole: UserRole;
+  action: string;
+  detail?: string;
+  fromStatus?: string;
+  toStatus?: string;
+  version?: number;
+}
+
+export interface FileVersionEntry {
+  version: number;
+  fileName: string;
+  fileUrl: string;
+  previewUrl?: string;
+  sizeBytes: number;
+  sha256: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  changeNote: string;
+  cdeZone: CdeZone;
+}
+
+export interface SoftDeleteMetadata {
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletedByName?: string | null;
+  deleteExpiresAt?: string | null;
+}
+
 export interface CompanySettings {
   appName: string;
   companyName: string;
@@ -70,16 +110,18 @@ export interface CompanySettings {
 }
 
 export interface ProjectMember {
+  id?: string;
   uid: string;
   projectId: string;
   displayName: string;
-  email?: string;
+  email: string;
   role: UserRole;
+  memberEmails?: string[];
   addedBy: string;
   createdAt: string;
 }
 
-export interface Project {
+export interface Project extends SoftDeleteMetadata {
   id: string;
   code: string;
   name: string;
@@ -94,8 +136,12 @@ export interface Project {
   expectedEndDate: string;
   logScope: 'gop_goi_thau' | 'tach_hang_muc';
   ownerId: string;
+  ownerEmail: string;
   memberUids: string[];
+  memberEmails: string[];
+  memberRoles: Record<string, UserRole>;
   customCategories: string[];
+  auditTrail?: AuditEntry[];
   isDemo?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -112,7 +158,7 @@ export interface ChecklistItem {
   linkedMediaId?: string;
 }
 
-export interface WorkItem {
+export interface WorkItem extends SoftDeleteMetadata {
   id: string;
   projectId: string;
   packageName: string;
@@ -133,6 +179,8 @@ export interface WorkItem {
   checklist: ChecklistItem[];
   ownerId: string;
   memberUids: string[];
+  memberEmails: string[];
+  auditTrail?: AuditEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -159,10 +207,38 @@ export interface DailyLogEntry {
 export interface SiteIssue {
   id: string;
   severity: 'thap' | 'trung_binh' | 'cao';
-  category: 'an_toan' | 'chat_luong' | 'tien_do' | 'vat_tu' | 'khac';
+  category: 'an_toan' | 'chat_luong' | 'tien_do' | 'vat_tu';
   description: string;
   actionTaken: string;
   resolved: boolean;
+}
+
+export interface ProjectIssue extends SoftDeleteMetadata {
+  id: string;
+  code: string;
+  projectId: string;
+  workItemId: string;
+  workItemName: string;
+  category: IssueCategory;
+  priority: IssuePriority;
+  title: string;
+  description: string;
+  location: string;
+  assignee: string;
+  dueDate: string;
+  status: IssueWorkflowStatus;
+  beforePhotoIds: string[];
+  afterPhotoIds: string[];
+  remediationNote: string;
+  closedBy?: string;
+  closedAt?: string;
+  authorId: string;
+  authorName: string;
+  memberUids: string[];
+  memberEmails: string[];
+  auditTrail: AuditEntry[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface RevisionEntry {
@@ -173,10 +249,10 @@ export interface RevisionEntry {
   note?: string;
 }
 
-export interface DailyLog {
+export interface DailyLog extends SoftDeleteMetadata {
   id: string;
   projectId: string;
-  workDate: string; // YYYY-MM-DD in Asia/Ho_Chi_Minh
+  workDate: string;
   packageName: string;
   categoryScope: string;
   weather: string;
@@ -191,31 +267,43 @@ export interface DailyLog {
   authorName: string;
   reviewerName: string;
   memberUids: string[];
+  memberEmails: string[];
   status: DocWorkflowStatus;
+  cdeZone: CdeZone;
+  rejectionReason?: string;
   version: number;
   revisionHistory: RevisionEntry[];
+  auditTrail: AuditEntry[];
   createdAt: string;
   updatedAt: string;
 }
 
-export interface MediaAsset {
+export interface MediaAsset extends SoftDeleteMetadata {
   id: string;
   projectId: string;
   originalFileName: string;
   originalUrl: string;
   previewUrl: string;
-  annotatedUrl?: string;
+  annotatedUrl?: string | null;
   sha256: string;
   sizeBytes: number;
   uploadedBy: string;
   uploadedByName: string;
-  capturedAt: string; // Empty string if EXIF unavailable — never fabricated
-  workDate: string; // YYYY-MM-DD in Asia/Ho_Chi_Minh
+  memberUids: string[];
+  memberEmails: string[];
+  capturedAt: string;
+  workDate: string;
   categoryName: string;
   workItemId: string;
   workItemName: string;
   docType: MediaDocType;
   folderPath: string;
+  cdeZone: CdeZone;
+  workflowStatus: DocWorkflowStatus;
+  rejectionReason?: string;
+  version: number;
+  versionHistory: FileVersionEntry[];
+  auditTrail: AuditEntry[];
   caption: string;
   batchNote: string;
   zone: string;
@@ -223,7 +311,6 @@ export interface MediaAsset {
   assignee: string;
   locationText: string;
   syncStatus: 'da_dong_bo' | 'chua_dong_bo' | 'loi_tai_len';
-  memberUids: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -232,12 +319,14 @@ export interface CustomFolder {
   id: string;
   projectId: string;
   path: string;
+  cdeZone?: CdeZone;
   createdBy: string;
   memberUids: string[];
+  memberEmails: string[];
   createdAt: string;
 }
 
-export interface SignerItem {
+export interface SignerEntry {
   roleLabel: string;
   fullName: string;
   organization: string;
@@ -257,11 +346,11 @@ export interface IssuedSnapshot {
   standardsApplied: string;
   inspectionResults: string;
   conclusion: string;
-  signers: SignerItem[];
+  signers: SignerEntry[];
   photoIds: string[];
 }
 
-export interface AcceptanceRecord {
+export interface AcceptanceRecord extends SoftDeleteMetadata {
   id: string;
   projectId: string;
   recordNo: string;
@@ -278,19 +367,23 @@ export interface AcceptanceRecord {
   standardsApplied: string;
   inspectionResults: string;
   conclusion: string;
-  signers: SignerItem[];
+  signers: SignerEntry[];
   photoIds: string[];
   linkedLogId: string;
   workflowStatus: DocWorkflowStatus;
+  cdeZone: CdeZone;
+  rejectionReason?: string;
   signatureStatus: SignatureStatus;
-  signedFileUrl?: string;
-  signedFileName?: string;
-  signedVersion?: number;
+  signedFileUrl?: string | null;
+  signedFileName?: string | null;
+  signedVersion?: number | null;
   version: number;
-  issuedSnapshot?: IssuedSnapshot;
+  issuedSnapshot?: IssuedSnapshot | null;
   revisionHistory: RevisionEntry[];
+  auditTrail: AuditEntry[];
   authorId: string;
   memberUids: string[];
+  memberEmails: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -301,23 +394,28 @@ export interface TemplateFieldMapping {
   label: string;
 }
 
-export interface DocumentTemplate {
+export interface DocumentTemplate extends SoftDeleteMetadata {
   id: string;
   projectId: string;
   code: string;
   name: string;
   docKind: AcceptanceDocKind | 'khac';
   version: string;
+  versionNumber: number;
+  cdeZone: CdeZone;
   effectiveDate: string;
   approver: string;
   approvalNote: string;
   isApproved: boolean;
   requiredFields: string[];
-  docxUrl?: string;
-  docxFileName?: string;
+  docxUrl?: string | null;
+  docxFileName?: string | null;
   fieldMappings: TemplateFieldMapping[];
+  versionHistory: FileVersionEntry[];
+  auditTrail: AuditEntry[];
   ownerId: string;
   memberUids: string[];
+  memberEmails: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -335,6 +433,7 @@ export interface LegalBasis {
   scopeNote: string;
   ownerId: string;
   memberUids: string[];
+  memberEmails: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -342,39 +441,44 @@ export interface LegalBasis {
 export interface OfflineDraftItem {
   localId: string;
   projectId: string;
-  workDate: string;
-  categoryName: string;
   workItemId: string;
+  categoryName: string;
   workItemName: string;
+  workDate: string;
   docType: MediaDocType;
+  caption: string;
+  batchNote: string;
   zone: string;
   contractor: string;
   assignee: string;
-  batchNote: string;
-  caption: string;
-  originalFileName: string;
+  locationText: string;
+  fileName: string;
   dataUrl: string;
   sha256: string;
   createdAt: string;
-  retryCount: number;
-  lastError?: string;
+  syncStatus: 'chua_dong_bo' | 'loi_tai_len';
+  errorMessage?: string;
 }
 
-export interface AiChatMessage {
+export type TrashEntityType =
+  | 'project'
+  | 'workItem'
+  | 'dailyLog'
+  | 'media'
+  | 'acceptance'
+  | 'template'
+  | 'issue';
+
+export interface TrashItemSummary {
+  entityType: TrashEntityType;
   id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  attachedPhotoIds: string[];
-  uploadedImages?: { name: string; previewUrl: string }[];
-  citations?: string[];
-  suggestedLogDraft?: {
-    workDate: string;
-    weather: string;
-    siteCondition: string;
-    summaryNote: string;
-    missingFields: string[];
-  };
-  createdAt: string;
+  projectId: string;
+  title: string;
+  subtitle: string;
+  deletedAt: string;
+  deletedByName: string;
+  deleteExpiresAt: string;
+  fileUrls?: string[];
 }
 
 export type ActiveNavSection =
@@ -384,6 +488,7 @@ export type ActiveNavSection =
   | 'nhat_ky'
   | 'anh_tai_lieu'
   | 'nghiem_thu'
+  | 'ton_tai_rfi'
   | 'bieu_mau'
   | 'tro_ly_ai'
   | 'cai_dat';

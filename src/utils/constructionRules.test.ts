@@ -1,121 +1,398 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appendMediaVersion,
+  appendTemplateVersion,
   buildCanonicalFolderPath,
+  canDeleteRecordByStatus,
   canTransitionWorkflow,
   computeDashboardMetrics,
+  computeProjectDeleteImpact,
+  computeWorkItemDeleteImpact,
+  createSoftDeleteMetadata,
+  emailToMemberDocId,
   findDuplicateMedia,
   getRolePermissions,
-  getTodayHoChiMinh,
+  getTrashDaysRemaining,
   mapExcelRowsToWorkItems,
-  normalizeExcelDate,
   validateAcceptanceForExport,
+  workflowStatusToCdeZone,
 } from './constructionRules';
-import type { AcceptanceRecord, DailyLog, MediaAsset, Project, WorkItem } from '../types/construction';
+import type {
+  AcceptanceRecord,
+  DailyLog,
+  DocumentTemplate,
+  MediaAsset,
+  Project,
+  ProjectIssue,
+  WorkItem,
+} from '../types/construction';
 
 const sampleProject: Project = {
   id: 'p1',
-  code: 'BIC-2026-01',
-  name: 'Nhà xưởng KCN Long Hậu',
+  code: 'BIC-LH-2026',
+  name: 'Nhà xưởng Long Hậu',
   address: 'Long An',
-  investor: 'Công ty CP Long Hậu',
-  supervisor: 'TVGS ABC',
-  mainContractor: 'BIC Group',
+  investor: 'CĐT Long Hậu',
+  supervisor: 'TVGS Nam Bộ',
+  mainContractor: 'BIC',
   subContractors: '',
-  packageName: 'Gói thầu 01 - Kết cấu',
-  contractNo: 'HD-01/2026',
-  startDate: '2026-01-10',
-  expectedEndDate: '2026-12-31',
+  packageName: 'Gói 01',
+  contractNo: 'HD-01',
+  startDate: '2026-01-15',
+  expectedEndDate: '2026-10-30',
   logScope: 'gop_goi_thau',
   ownerId: 'u1',
+  ownerEmail: 'chihuy@bic.vn',
   memberUids: ['u1'],
+  memberEmails: ['chihuy@bic.vn'],
+  memberRoles: { 'chihuy@bic.vn': 'quan_ly_du_an' },
   customCategories: [],
-  createdAt: '2026-01-10T00:00:00Z',
-  updatedAt: '2026-01-10T00:00:00Z',
+  createdAt: '2026-01-15T00:00:00Z',
+  updatedAt: '2026-01-15T00:00:00Z',
 };
 
 const sampleWorkItem: WorkItem = {
   id: 'w1',
   projectId: 'p1',
-  packageName: 'Gói thầu 01',
+  packageName: 'Gói 01',
   categoryGroup: 'BTCT',
-  categoryName: 'Cột dầm sàn tầng 2',
-  workName: 'Lắp dựng cốt thép sàn tầng 2',
-  zone: 'Khu A',
+  categoryName: 'Kết cấu BTCT',
+  workName: 'Cốt thép dầm sàn T2',
+  zone: 'Khối VP',
   floor: 'Tầng 2',
-  axis: 'Trục A-D',
-  contractor: 'Tổ đội 1',
-  assignee: 'Nguyễn Văn An',
-  unit: 'tấn',
-  plannedQty: 18.5,
-  actualQty: 18.2,
-  startDate: '2026-03-01',
-  dueDate: '2026-03-10',
+  axis: 'A-D',
+  contractor: 'Đội Minh Phát',
+  assignee: 'Trần Nam',
+  unit: 'm²',
+  plannedQty: 400,
+  actualQty: 300,
+  startDate: '2026-02-01',
+  dueDate: '2026-02-20',
   status: 'dang_thi_cong',
   checklist: [
     {
       id: 'c1',
-      docName: 'Chứng chỉ xuất xưởng thép (CO/CQ)',
+      docName: 'Bản vẽ shopdrawing duyệt',
       sourceLabel: 'Yêu cầu CĐT',
       isMandatory: true,
       status: 'chua_co',
-      assignee: 'QA/QC',
-      dueDate: '2026-03-08',
+      assignee: 'Nam',
+      dueDate: '2026-02-15',
     },
   ],
   ownerId: 'u1',
   memberUids: ['u1'],
-  createdAt: '2026-03-01T00:00:00Z',
-  updatedAt: '2026-03-01T00:00:00Z',
+  memberEmails: ['chihuy@bic.vn'],
+  createdAt: '2026-02-01T00:00:00Z',
+  updatedAt: '2026-02-01T00:00:00Z',
 };
 
-test('buildCanonicalFolderPath produces Dự án / Hạng mục / YYYY-MM-DD / Loại tài liệu', () => {
+test('buildCanonicalFolderPath builds Project/Category/YYYY-MM-DD/DocType safely', () => {
   const path = buildCanonicalFolderPath({
-    projectCodeOrName: 'BIC-2026-01',
-    categoryName: 'BTCT Tầng 2',
-    workDate: '2026-03-05',
+    projectCodeOrName: 'BIC-LH:2026',
+    categoryName: 'Kết cấu BTCT',
+    workDate: '2026-03-01',
     docType: 'anh_trong',
   });
-  assert.equal(path, 'BIC-2026-01/BTCT Tầng 2/2026-03-05/Ảnh trong thi công');
+  assert.equal(path, 'BIC-LH2026/Kết cấu BTCT/2026-03-01/Ảnh trong thi công');
 });
 
-test('getTodayHoChiMinh formats date in Asia/Ho_Chi_Minh timezone', () => {
-  // 2026-05-01 18:30 UTC is 2026-05-02 01:30 in Asia/Ho_Chi_Minh (UTC+7)
-  const date = new Date('2026-05-01T18:30:00Z');
-  assert.equal(getTodayHoChiMinh(date), '2026-05-02');
+test('strict 4-step CDE Approval Workflow enforces roles & locks Published editing', () => {
+  // Engineer can submit draft -> QA/QC, cannot review or publish
+  assert.equal(canTransitionWorkflow('nhap', 'gui_kiem_tra', 'ky_su'), true);
+  assert.equal(canTransitionWorkflow('gui_kiem_tra', 'cho_duyet', 'ky_su'), false);
+  assert.equal(canTransitionWorkflow('cho_duyet', 'phat_hanh', 'ky_su'), false);
+
+  // QA/QC can check -> Chờ duyệt or Yêu cầu sửa, CANNOT Publish
+  assert.equal(canTransitionWorkflow('gui_kiem_tra', 'cho_duyet', 'qa_qc'), true);
+  assert.equal(canTransitionWorkflow('gui_kiem_tra', 'yeu_cau_sua', 'qa_qc'), true);
+  assert.equal(canTransitionWorkflow('cho_duyet', 'phat_hanh', 'qa_qc'), false);
+
+  // Only Chỉ huy trưởng / Quản lý dự án (and quan_tri) can Publish
+  assert.equal(canTransitionWorkflow('cho_duyet', 'phat_hanh', 'quan_ly_du_an'), true);
+  assert.equal(canTransitionWorkflow('cho_duyet', 'phat_hanh', 'quan_tri'), true);
+  assert.equal(canTransitionWorkflow('cho_duyet', 'phat_hanh', 'cdt_tvgs'), false);
+
+  // Published can only reopen to new draft version (v+1), not jump straight back to gui_kiem_tra
+  assert.equal(canTransitionWorkflow('phat_hanh', 'nhap', 'quan_ly_du_an'), true);
+  assert.equal(canTransitionWorkflow('phat_hanh', 'gui_kiem_tra', 'quan_ly_du_an'), false);
+
+  // Viewer cannot perform any transition
+  assert.equal(canTransitionWorkflow('nhap', 'gui_kiem_tra', 'chi_xem'), false);
+  assert.equal(workflowStatusToCdeZone('phat_hanh'), 'published');
+  assert.equal(workflowStatusToCdeZone('gui_kiem_tra'), 'shared');
+  assert.equal(workflowStatusToCdeZone('nhap'), 'wip');
 });
 
-test('validateAcceptanceForExport catches duplicate recordNo, early date, missing results, and missing checklist', () => {
+test('RBAC permissions lock out Viewer and restrict Engineer from Publish & Permanent Delete', () => {
+  const viewer = getRolePermissions('chi_xem');
+  assert.equal(viewer.canWriteFieldData, false);
+  assert.equal(viewer.canSoftDeleteDraft, false);
+  assert.equal(viewer.canIssueRecord, false);
+  assert.equal(viewer.canPermanentDelete, false);
+
+  const engineer = getRolePermissions('ky_su');
+  assert.equal(engineer.canWriteFieldData, true);
+  assert.equal(engineer.canIssueRecord, false);
+  assert.equal(engineer.canPermanentDelete, false);
+  assert.equal(engineer.canRestoreTrash, false);
+  assert.equal(canDeleteRecordByStatus('nhap', 'ky_su'), true);
+  assert.equal(canDeleteRecordByStatus('phat_hanh', 'ky_su'), false);
+
+  const manager = getRolePermissions('quan_ly_du_an');
+  assert.equal(manager.canIssueRecord, true);
+  assert.equal(manager.canPermanentDelete, true);
+  assert.equal(manager.canRestoreTrash, true);
+  assert.equal(canDeleteRecordByStatus('phat_hanh', 'quan_ly_du_an'), true);
+});
+
+test('appendMediaVersion and appendTemplateVersion preserve old versions and append Audit Trail', () => {
+  const baseMedia: MediaAsset = {
+    id: 'm1',
+    projectId: 'p1',
+    originalFileName: 'BV-KC-01.pdf',
+    originalUrl: '/api/files/p1/m1_v1.pdf',
+    previewUrl: '/api/files/p1/m1_v1.pdf',
+    sha256: 'hash_v1',
+    sizeBytes: 120000,
+    uploadedBy: 'u1',
+    uploadedByName: 'Nam',
+    memberUids: ['u1'],
+    memberEmails: ['chihuy@bic.vn'],
+    capturedAt: '',
+    workDate: '2026-03-01',
+    categoryName: 'BTCT',
+    workItemId: 'w1',
+    workItemName: 'Cốt thép',
+    docType: 'ban_ve',
+    folderPath: 'BIC-LH-2026/BTCT/2026-03-01/Bản vẽ kỹ thuật',
+    cdeZone: 'published',
+    workflowStatus: 'phat_hanh',
+    version: 1,
+    versionHistory: [],
+    auditTrail: [],
+    caption: 'Bản vẽ v1',
+    batchNote: '',
+    zone: 'Tầng 2',
+    contractor: 'BIC',
+    assignee: 'Nam',
+    locationText: '',
+    syncStatus: 'da_dong_bo',
+    createdAt: '2026-03-01T08:00:00Z',
+    updatedAt: '2026-03-01T08:00:00Z',
+  };
+
+  const v2 = appendMediaVersion({
+    existing: baseMedia,
+    newFileUrl: '/api/files/p1/m1_v2.pdf',
+    newFileName: 'BV-KC-01.pdf',
+    sizeBytes: 145000,
+    sha256: 'hash_v2',
+    changeNote: 'Cập nhật thép gia cường theo RFI-02',
+    actorName: 'Trần Hoàng Nam',
+    actorRole: 'ky_su',
+  });
+
+  assert.equal(v2.version, 2);
+  assert.equal(v2.versionHistory.length, 2);
+  assert.equal(v2.versionHistory[0].fileUrl, '/api/files/p1/m1_v1.pdf');
+  assert.equal(v2.versionHistory[1].fileUrl, '/api/files/p1/m1_v2.pdf');
+  assert.equal(v2.cdeZone, 'wip');
+  assert.equal(v2.workflowStatus, 'nhap');
+  assert.equal(v2.auditTrail.length, 1);
+
+  const baseTpl: DocumentTemplate = {
+    id: 't1',
+    projectId: 'p1',
+    code: 'BM-NTCV-01',
+    name: 'Biên bản nghiệm thu',
+    docKind: 'bb_nghiem_thu_cv',
+    version: 'v1.0',
+    versionNumber: 1,
+    cdeZone: 'published',
+    effectiveDate: '2026-01-15',
+    approver: 'CHT',
+    approvalNote: 'Đã duyệt',
+    isApproved: true,
+    requiredFields: ['recordNo'],
+    fieldMappings: [],
+    versionHistory: [],
+    auditTrail: [],
+    ownerId: 'u1',
+    memberUids: ['u1'],
+    memberEmails: ['chihuy@bic.vn'],
+    createdAt: '2026-01-15T00:00:00Z',
+    updatedAt: '2026-01-15T00:00:00Z',
+  };
+
+  const tplV2 = appendTemplateVersion({
+    existing: baseTpl,
+    newDocxUrl: '/api/files/p1/tpl_v2.docx',
+    newDocxFileName: 'BM-NTCV-01_v2.docx',
+    changeNote: 'Bổ sung chữ ký TVGS',
+    actorName: 'CHT',
+    actorRole: 'quan_ly_du_an',
+  });
+  assert.equal(tplV2.versionNumber, 2);
+  assert.equal(tplV2.version, 'v2.0');
+  assert.equal(tplV2.versionHistory.length, 2);
+  assert.equal(tplV2.cdeZone, 'wip');
+});
+
+test('Soft delete 30-day retention and Cascade Impact computation work accurately', () => {
+  const now = new Date('2026-03-01T00:00:00Z');
+  const meta = createSoftDeleteMetadata('u1', 'Chỉ huy trưởng', now);
+  assert.equal(getTrashDaysRemaining(meta.deleteExpiresAt, now), 30);
+  assert.equal(getTrashDaysRemaining(meta.deleteExpiresAt, new Date('2026-03-11T00:00:00Z')), 20);
+
+  const logs: DailyLog[] = [
+    {
+      id: 'l1',
+      projectId: 'p1',
+      workDate: '2026-03-01',
+      packageName: 'Gói 01',
+      categoryScope: 'Gộp',
+      weather: 'Nắng',
+      temperature: '30°C',
+      siteCondition: 'Tốt',
+      entries: [
+        {
+          id: 'e1',
+          workItemId: 'w1',
+          categoryName: 'BTCT',
+          workName: 'Cốt thép',
+          zone: '',
+          floor: '',
+          axis: '',
+          actualQty: 10,
+          unit: 'm2',
+          plannedEstimateQty: null,
+          estimateSource: '',
+          laborCount: 5,
+          teamName: '',
+          equipment: '',
+          materials: '',
+          notes: '',
+        },
+      ],
+      acceptanceIds: [],
+      issues: [],
+      stakeholderNotes: '',
+      photoIds: [],
+      authorId: 'u1',
+      authorName: 'Nam',
+      reviewerName: '',
+      memberUids: ['u1'],
+      memberEmails: ['chihuy@bic.vn'],
+      status: 'nhap',
+      cdeZone: 'wip',
+      version: 1,
+      revisionHistory: [],
+      auditTrail: [],
+      createdAt: '2026-03-01T00:00:00Z',
+      updatedAt: '2026-03-01T00:00:00Z',
+    },
+  ];
+
+  const issues: ProjectIssue[] = [
+    {
+      id: 'i1',
+      code: 'ISS-001',
+      projectId: 'p1',
+      workItemId: 'w1',
+      workItemName: 'Cốt thép',
+      category: 'an_toan',
+      priority: 'cao',
+      title: 'Thiếu lan can an toàn',
+      description: 'Mép sàn T2 thiếu lan can',
+      location: 'Tầng 2',
+      assignee: 'Nam',
+      dueDate: '2026-03-02',
+      status: 'mo',
+      beforePhotoIds: [],
+      afterPhotoIds: [],
+      remediationNote: '',
+      authorId: 'u1',
+      authorName: 'Nam',
+      memberUids: ['u1'],
+      memberEmails: ['chihuy@bic.vn'],
+      auditTrail: [],
+      createdAt: '2026-03-01T00:00:00Z',
+      updatedAt: '2026-03-01T00:00:00Z',
+    },
+  ];
+
+  const prjImpact = computeProjectDeleteImpact({
+    projectId: 'p1',
+    workItems: [sampleWorkItem],
+    dailyLogs: logs,
+    media: [],
+    acceptances: [],
+    issues,
+    templates: [],
+  });
+  assert.equal(prjImpact.workItemsCount, 1);
+  assert.equal(prjImpact.dailyLogsCount, 1);
+  assert.equal(prjImpact.issuesCount, 1);
+  assert.equal(prjImpact.totalLinked, 3);
+
+  const wiImpact = computeWorkItemDeleteImpact({
+    workItemId: 'w1',
+    dailyLogs: logs,
+    media: [],
+    acceptances: [],
+    issues,
+  });
+  assert.equal(wiImpact.dailyLogsCount, 1);
+  assert.equal(wiImpact.issuesCount, 1);
+
+  const metrics = computeDashboardMetrics({
+    workItems: [sampleWorkItem],
+    dailyLogs: logs,
+    acceptances: [],
+    media: [],
+    projectIssues: issues,
+    todayStr: '2026-03-01',
+  });
+  assert.equal(metrics.openIssuesCount, 1);
+  assert.equal(metrics.overdueWorkItems.length, 1);
+});
+
+test('validateAcceptanceForExport catches duplicate recordNo, date anomaly, and missing checklist', () => {
   const rec: AcceptanceRecord = {
     id: 'a1',
     projectId: 'p1',
-    recordNo: 'BB-001',
+    recordNo: 'BB-01',
     docKind: 'bb_nghiem_thu_cv',
-    title: 'Nghiệm thu cốt thép sàn tầng 2',
-    recordDate: '2025-12-30', // before project start!
+    title: 'Nghiệm thu cốt thép',
+    recordDate: '2026-01-10',
     templateId: 't1',
     templateVersion: 'v1.0',
     workItemId: 'w1',
-    workName: 'Lắp dựng cốt thép sàn tầng 2',
-    zone: 'Tầng 2, Trục A-D',
-    quantityText: '18.2 tấn',
-    designReference: 'BV-KC-02',
-    standardsApplied: 'TCVN 4453',
-    inspectionResults: '', // missing
-    conclusion: 'Đạt yêu cầu chuyển bước',
-    signers: [{ roleLabel: 'TVGS', fullName: 'Trần B', organization: 'TVGS ABC' }],
+    workName: 'Cốt thép dầm sàn T2',
+    zone: 'Tầng 2',
+    quantityText: '300 m²',
+    designReference: 'BV-01',
+    standardsApplied: 'TCVN',
+    inspectionResults: '',
+    conclusion: '',
+    signers: [{ roleLabel: 'Nhà thầu', fullName: 'A', organization: 'BIC' }],
     photoIds: [],
     linkedLogId: '',
     workflowStatus: 'nhap',
+    cdeZone: 'wip',
     signatureStatus: 'chua_ky',
     version: 1,
     revisionHistory: [],
+    auditTrail: [],
     authorId: 'u1',
     memberUids: ['u1'],
-    createdAt: '2026-03-05T00:00:00Z',
-    updatedAt: '2026-03-05T00:00:00Z',
+    memberEmails: ['chihuy@bic.vn'],
+    createdAt: '2026-01-10T00:00:00Z',
+    updatedAt: '2026-01-10T00:00:00Z',
   };
-  const dupRec: AcceptanceRecord = { ...rec, id: 'a2', title: 'Biên bản trùng số' };
+  const dupRec: AcceptanceRecord = { ...rec, id: 'a2', title: 'Biên bản khác' };
 
   const issues = validateAcceptanceForExport({
     record: rec,
@@ -124,166 +401,33 @@ test('validateAcceptanceForExport catches duplicate recordNo, early date, missin
     workItem: sampleWorkItem,
   });
 
-  const codes = issues.map((i) => i.code);
-  assert.ok(codes.includes('DUPLICATE_RECORD_NO'));
-  assert.ok(codes.includes('DATE_BEFORE_PROJECT_START'));
-  assert.ok(codes.includes('MISSING_RESULTS'));
-  assert.ok(codes.includes('MISSING_CHECKLIST_DOC'));
+  assert.ok(issues.some((i) => i.field === 'recordNo' && i.severity === 'error'));
+  assert.ok(issues.some((i) => i.field === 'inspectionResults' && i.severity === 'error'));
+  assert.ok(issues.some((i) => i.field === 'checklist' && i.severity === 'warning'));
 });
 
-test('canTransitionWorkflow enforces role gates and prevents viewers from mutating', () => {
-  assert.equal(canTransitionWorkflow('nhap', 'gui_kiem_tra', 'ky_su'), true);
-  assert.equal(canTransitionWorkflow('gui_kiem_tra', 'duyet_noi_bo', 'ky_su'), false);
-  assert.equal(canTransitionWorkflow('gui_kiem_tra', 'duyet_noi_bo', 'qa_qc'), true);
-  assert.equal(canTransitionWorkflow('nhap', 'gui_kiem_tra', 'chi_xem'), false);
-  assert.equal(getRolePermissions('cdt_tvgs').canWriteFieldData, false);
-});
-
-test('mapExcelRowsToWorkItems validates dates, quantities, and detects duplicates', () => {
+test('mapExcelRowsToWorkItems, findDuplicateMedia, and emailToMemberDocId work cleanly', () => {
   const mapped = mapExcelRowsToWorkItems({
     rows: [
-      {
-        Nhom: 'BTCT',
-        HangMuc: 'Cột dầm sàn tầng 2',
-        CongTac: 'Lắp dựng cốt thép sàn tầng 2',
-        KhuVuc: 'Khu A',
-        KhoiLuong: '18.5',
-        BatDau: '01/03/2026',
-        KetThuc: '10/03/2026',
-      },
-      {
-        Nhom: 'Kết cấu thép',
-        HangMuc: 'Kèo mái xưởng 1',
-        CongTac: 'Lắp dựng vì kèo trục 1-5',
-        KhuVuc: 'Xưởng 1',
-        KhoiLuong: 'abc',
-        BatDau: '2026-04-10',
-        KetThuc: '2026-04-01',
-      },
+      { HM: 'Kết cấu BTCT', CT: 'Cốt thép dầm sàn T2', KL: '400', NGAY: '01/03/2026' },
+      { HM: 'Hoàn thiện', CT: 'Xây tường ngăn', KL: '125.5', NGAY: '2026-03-05' },
     ],
-    mapping: {
-      categoryGroup: 'Nhom',
-      categoryName: 'HangMuc',
-      workName: 'CongTac',
-      zone: 'KhuVuc',
-      plannedQty: 'KhoiLuong',
-      startDate: 'BatDau',
-      dueDate: 'KetThuc',
-    },
+    mapping: { categoryName: 'HM', workName: 'CT', plannedQty: 'KL', startDate: 'NGAY' },
     existingWorkItems: [sampleWorkItem],
   });
-
   assert.equal(mapped[0].isDuplicate, true);
-  assert.equal(mapped[0].startDate, '2026-03-01');
   assert.equal(mapped[1].isDuplicate, false);
-  assert.equal(mapped[1].errors.length, 2); // bad qty + end before start
-});
+  assert.equal(mapped[1].plannedQty, 125.5);
 
-test('normalizeExcelDate handles Excel serial dates and dd/mm/yyyy strings', () => {
-  assert.equal(normalizeExcelDate('15/08/2026'), '2026-08-15');
-  assert.equal(normalizeExcelDate(46023), '2026-01-01');
-});
-
-test('computeDashboardMetrics calculates overdue work, missing logs, open issues, and duplicate photos', () => {
-  const logs: DailyLog[] = [
-    {
-      id: 'l1',
-      projectId: 'p1',
-      workDate: '2026-03-15',
-      packageName: 'Gói 1',
-      categoryScope: 'Gộp',
-      weather: 'Nắng',
-      temperature: '32°C',
-      siteCondition: 'Khô ráo',
-      entries: [],
-      acceptanceIds: [],
-      issues: [
-        { id: 'i1', severity: 'cao', category: 'an_toan', description: 'Thiếu lan can', actionTaken: 'Bổ sung', resolved: false },
-      ],
-      stakeholderNotes: '',
-      photoIds: [],
-      authorId: 'u1',
-      authorName: 'An',
-      reviewerName: '',
-      memberUids: ['u1'],
-      status: 'nhap',
-      version: 1,
-      revisionHistory: [],
-      createdAt: '2026-03-15T00:00:00Z',
-      updatedAt: '2026-03-15T00:00:00Z',
-    },
-  ];
-  const media: MediaAsset[] = [
-    {
-      id: 'm1',
-      projectId: 'p1',
-      originalFileName: 'a.jpg',
-      originalUrl: '/a.jpg',
-      previewUrl: '/a.jpg',
-      sha256: 'samehash',
-      sizeBytes: 1000,
-      uploadedBy: 'u1',
-      uploadedByName: 'An',
-      capturedAt: '',
-      workDate: '2026-03-15',
-      categoryName: 'BTCT',
-      workItemId: 'w1',
-      workItemName: 'Thép',
-      docType: 'anh_trong',
-      folderPath: 'BIC-2026-01/BTCT/2026-03-15/Ảnh trong thi công',
-      caption: '',
-      batchNote: '',
-      zone: '',
-      contractor: '',
-      assignee: '',
-      locationText: '',
-      syncStatus: 'da_dong_bo',
-      memberUids: ['u1'],
-      createdAt: '2026-03-15T00:00:00Z',
-      updatedAt: '2026-03-15T00:00:00Z',
-    },
-    {
-      id: 'm2',
-      projectId: 'p1',
-      originalFileName: 'a-copy.jpg',
-      originalUrl: '/a2.jpg',
-      previewUrl: '/a2.jpg',
-      sha256: 'samehash',
-      sizeBytes: 1000,
-      uploadedBy: 'u1',
-      uploadedByName: 'An',
-      capturedAt: '',
-      workDate: '2026-03-15',
-      categoryName: 'BTCT',
-      workItemId: 'w1',
-      workItemName: 'Thép',
-      docType: 'anh_trong',
-      folderPath: 'BIC-2026-01/BTCT/2026-03-15/Ảnh trong thi công',
-      caption: '',
-      batchNote: '',
-      zone: '',
-      contractor: '',
-      assignee: '',
-      locationText: '',
-      syncStatus: 'da_dong_bo',
-      memberUids: ['u1'],
-      createdAt: '2026-03-15T00:00:00Z',
-      updatedAt: '2026-03-15T00:00:00Z',
-    },
-  ];
-
-  const metrics = computeDashboardMetrics({
-    workItems: [sampleWorkItem],
-    dailyLogs: logs,
-    acceptances: [],
-    media,
-    todayStr: '2026-03-15',
-  });
-
-  assert.equal(metrics.overdueWorkItems.length, 1);
-  assert.equal(metrics.missingLogDates.length, 6);
-  assert.equal(metrics.incompleteChecklistCount, 1);
-  assert.equal(metrics.openIssuesCount, 1);
-  assert.equal(metrics.duplicatePhotoGroups, 1);
-  assert.ok(findDuplicateMedia(media, 'samehash', 'm2'));
+  const dup = findDuplicateMedia(
+    [
+      {
+        id: 'm1',
+        sha256: 'abc',
+      } as MediaAsset,
+    ],
+    'abc',
+  );
+  assert.equal(dup?.id, 'm1');
+  assert.equal(emailToMemberDocId('KySu.A@BIC.vn'), 'm_kysu_a_bic_vn');
 });

@@ -66,6 +66,32 @@ service cloud.firestore {
       return val is list && val.size() <= maxLen;
     }
 
+    function isValidCdeZone(data) {
+      return !('cdeZone' in data) || data.cdeZone in ['wip', 'shared', 'published', 'archived'];
+    }
+
+    function isValidSoftDeleteFields(data) {
+      return isOptionalString(data, 'deletedAt', 40) &&
+        isOptionalString(data, 'deletedBy', 128) &&
+        isOptionalString(data, 'deletedByName', 120) &&
+        isOptionalString(data, 'deleteExpiresAt', 40);
+    }
+
+    function isValidAuditField(data) {
+      return !('auditTrail' in data) || isBoundedList(data.auditTrail, 100);
+    }
+
+    function isSoftDeleteOnlyChange() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt', 'auditTrail', 'updatedAt'
+      ]);
+    }
+
+    function isBeingRestored() {
+      return ('deletedAt' in existing() && existing().deletedAt != null) &&
+        (!('deletedAt' in incoming()) || incoming().deletedAt == null);
+    }
+
     function hasMemberAccess(data) {
       return isVerified() && (
         isAdmin() ||
@@ -124,7 +150,7 @@ service cloud.firestore {
       );
     }
 
-    function canApproveProjectContent(projectId) {
+    function canReviewQaQc(projectId) {
       return isVerified() && (
         isAdmin() ||
         isProjectOwner(projectId) ||
@@ -151,7 +177,8 @@ service cloud.firestore {
           'id', 'code', 'name', 'address', 'investor', 'supervisor', 'mainContractor',
           'subContractors', 'packageName', 'contractNo', 'startDate', 'expectedEndDate',
           'logScope', 'ownerId', 'ownerEmail', 'memberUids', 'memberEmails', 'memberRoles',
-          'customCategories', 'createdAt', 'updatedAt'
+          'customCategories', 'auditTrail', 'deletedAt', 'deletedBy', 'deletedByName',
+          'deleteExpiresAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isNonEmptyString(data.code, 60) &&
@@ -173,6 +200,8 @@ service cloud.firestore {
         data.ownerEmail in data.memberEmails &&
         data.memberRoles is map && data.memberRoles.size() <= 50 &&
         (!('customCategories' in data) || isBoundedStringList(data.customCategories, 30)) &&
+        isValidAuditField(data) &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -198,6 +227,7 @@ service cloud.firestore {
           'id', 'projectId', 'packageName', 'categoryGroup', 'categoryName', 'workName',
           'zone', 'floor', 'axis', 'contractor', 'assignee', 'unit', 'plannedQty', 'actualQty',
           'startDate', 'dueDate', 'status', 'checklist', 'ownerId', 'memberUids', 'memberEmails',
+          'auditTrail', 'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -221,6 +251,8 @@ service cloud.firestore {
         isValidId(data.ownerId) &&
         isBoundedStringList(data.memberUids, 50) &&
         isBoundedStringList(data.memberEmails, 50) &&
+        isValidAuditField(data) &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -231,7 +263,9 @@ service cloud.firestore {
           'id', 'projectId', 'workDate', 'packageName', 'categoryScope', 'weather', 'temperature',
           'siteCondition', 'entries', 'acceptanceIds', 'issues', 'stakeholderNotes', 'photoIds',
           'authorId', 'authorName', 'reviewerName', 'memberUids', 'memberEmails', 'status',
-          'version', 'revisionHistory', 'createdAt', 'updatedAt'
+          'cdeZone', 'rejectionReason', 'version', 'revisionHistory', 'auditTrail',
+          'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.projectId == projectId &&
@@ -251,9 +285,13 @@ service cloud.firestore {
         isOptionalString(data, 'reviewerName', 120) &&
         isBoundedStringList(data.memberUids, 50) &&
         isBoundedStringList(data.memberEmails, 50) &&
-        data.status in ['nhap', 'gui_kiem_tra', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        data.status in ['nhap', 'gui_kiem_tra', 'cho_duyet', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        isValidCdeZone(data) &&
+        isOptionalString(data, 'rejectionReason', 1000) &&
         data.version is number && data.version >= 1 &&
         (!('revisionHistory' in data) || isBoundedList(data.revisionHistory, 50)) &&
+        isValidAuditField(data) &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -264,8 +302,11 @@ service cloud.firestore {
           'id', 'projectId', 'originalFileName', 'originalUrl', 'previewUrl', 'annotatedUrl',
           'sha256', 'sizeBytes', 'uploadedBy', 'uploadedByName', 'memberUids', 'memberEmails',
           'capturedAt', 'workDate', 'categoryName', 'workItemId', 'workItemName', 'docType',
-          'folderPath', 'caption', 'batchNote', 'zone', 'contractor', 'assignee', 'locationText',
-          'syncStatus', 'createdAt', 'updatedAt'
+          'folderPath', 'cdeZone', 'workflowStatus', 'rejectionReason', 'version',
+          'versionHistory', 'auditTrail', 'caption', 'batchNote', 'zone', 'contractor',
+          'assignee', 'locationText', 'syncStatus',
+          'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.projectId == projectId &&
@@ -286,6 +327,12 @@ service cloud.firestore {
         isOptionalString(data, 'workItemName', 250) &&
         data.docType in ['anh_truoc', 'anh_trong', 'anh_sau', 'anh_van_de', 'ban_ve', 'van_ban_ky_thuat', 'ho_so_da_ky'] &&
         isNonEmptyString(data.folderPath, 400) &&
+        isValidCdeZone(data) &&
+        (!('workflowStatus' in data) || data.workflowStatus in ['nhap', 'gui_kiem_tra', 'cho_duyet', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh']) &&
+        isOptionalString(data, 'rejectionReason', 1000) &&
+        (!('version' in data) || (data.version is number && data.version >= 1)) &&
+        (!('versionHistory' in data) || isBoundedList(data.versionHistory, 50)) &&
+        isValidAuditField(data) &&
         isOptionalString(data, 'caption', 1000) &&
         isOptionalString(data, 'batchNote', 1000) &&
         isOptionalString(data, 'zone', 120) &&
@@ -293,16 +340,18 @@ service cloud.firestore {
         isOptionalString(data, 'assignee', 120) &&
         isOptionalString(data, 'locationText', 200) &&
         data.syncStatus in ['da_dong_bo', 'chua_dong_bo', 'loi_tai_len'] &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidCustomFolder(data, projectId) {
       return data.keys().hasAll(['id', 'projectId', 'path', 'createdBy', 'memberUids', 'memberEmails', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'projectId', 'path', 'createdBy', 'memberUids', 'memberEmails', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'projectId', 'path', 'cdeZone', 'createdBy', 'memberUids', 'memberEmails', 'createdAt']) &&
         isValidId(data.id) &&
         data.projectId == projectId &&
         isNonEmptyString(data.path, 400) &&
+        isValidCdeZone(data) &&
         isValidId(data.createdBy) &&
         isBoundedStringList(data.memberUids, 50) &&
         isBoundedStringList(data.memberEmails, 50) &&
@@ -315,9 +364,11 @@ service cloud.firestore {
           'id', 'projectId', 'recordNo', 'docKind', 'title', 'recordDate', 'templateId',
           'templateVersion', 'workItemId', 'workName', 'zone', 'quantityText', 'designReference',
           'standardsApplied', 'inspectionResults', 'conclusion', 'signers', 'photoIds',
-          'linkedLogId', 'workflowStatus', 'signatureStatus', 'signedFileUrl', 'signedFileName',
-          'signedVersion', 'version', 'issuedSnapshot', 'revisionHistory', 'authorId',
-          'memberUids', 'memberEmails', 'createdAt', 'updatedAt'
+          'linkedLogId', 'workflowStatus', 'cdeZone', 'rejectionReason', 'signatureStatus',
+          'signedFileUrl', 'signedFileName', 'signedVersion', 'version', 'issuedSnapshot',
+          'revisionHistory', 'auditTrail', 'authorId', 'memberUids', 'memberEmails',
+          'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.projectId == projectId &&
@@ -338,7 +389,9 @@ service cloud.firestore {
         (!('signers' in data) || isBoundedList(data.signers, 15)) &&
         (!('photoIds' in data) || isBoundedStringList(data.photoIds, 50)) &&
         isOptionalString(data, 'linkedLogId', 128) &&
-        data.workflowStatus in ['nhap', 'gui_kiem_tra', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        data.workflowStatus in ['nhap', 'gui_kiem_tra', 'cho_duyet', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        isValidCdeZone(data) &&
+        isOptionalString(data, 'rejectionReason', 1000) &&
         data.signatureStatus in ['chua_ky', 'dang_thu_thap', 'da_nhan_du_ban_ky'] &&
         isOptionalString(data, 'signedFileUrl', 1000) &&
         isOptionalString(data, 'signedFileName', 255) &&
@@ -346,9 +399,11 @@ service cloud.firestore {
         data.version is number && data.version >= 1 &&
         (!('issuedSnapshot' in data) || data.issuedSnapshot == null || data.issuedSnapshot is map) &&
         (!('revisionHistory' in data) || isBoundedList(data.revisionHistory, 50)) &&
+        isValidAuditField(data) &&
         isValidId(data.authorId) &&
         isBoundedStringList(data.memberUids, 50) &&
         isBoundedStringList(data.memberEmails, 50) &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -356,9 +411,12 @@ service cloud.firestore {
     function isValidDocumentTemplate(data, projectId) {
       return data.keys().hasAll(['id', 'projectId', 'code', 'name', 'docKind', 'version', 'isApproved', 'ownerId', 'memberUids', 'memberEmails', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'id', 'projectId', 'code', 'name', 'docKind', 'version', 'effectiveDate', 'approver',
-          'approvalNote', 'isApproved', 'requiredFields', 'docxUrl', 'docxFileName',
-          'fieldMappings', 'ownerId', 'memberUids', 'memberEmails', 'createdAt', 'updatedAt'
+          'id', 'projectId', 'code', 'name', 'docKind', 'version', 'versionNumber', 'cdeZone',
+          'effectiveDate', 'approver', 'approvalNote', 'isApproved', 'requiredFields',
+          'docxUrl', 'docxFileName', 'fieldMappings', 'versionHistory', 'auditTrail',
+          'ownerId', 'memberUids', 'memberEmails',
+          'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.projectId == projectId &&
@@ -366,6 +424,8 @@ service cloud.firestore {
         isNonEmptyString(data.name, 200) &&
         data.docKind in ['nhat_ky', 'bao_cao', 'phieu_yeu_cau_nt', 'bb_nghiem_thu_cv', 'bb_nghiem_thu_vl', 'bb_hien_truong', 'bb_xu_ly_ton_tai', 'phu_luc_anh', 'khac'] &&
         isNonEmptyString(data.version, 30) &&
+        isOptionalNumber(data, 'versionNumber') &&
+        isValidCdeZone(data) &&
         isOptionalString(data, 'effectiveDate', 10) &&
         isOptionalString(data, 'approver', 120) &&
         isOptionalString(data, 'approvalNote', 300) &&
@@ -374,9 +434,50 @@ service cloud.firestore {
         isOptionalString(data, 'docxUrl', 1000) &&
         isOptionalString(data, 'docxFileName', 255) &&
         (!('fieldMappings' in data) || isBoundedList(data.fieldMappings, 60)) &&
+        (!('versionHistory' in data) || isBoundedList(data.versionHistory, 50)) &&
+        isValidAuditField(data) &&
         isValidId(data.ownerId) &&
         isBoundedStringList(data.memberUids, 50) &&
         isBoundedStringList(data.memberEmails, 50) &&
+        isValidSoftDeleteFields(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectIssue(data, projectId) {
+      return data.keys().hasAll(['id', 'code', 'projectId', 'category', 'priority', 'title', 'status', 'authorId', 'memberUids', 'memberEmails', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'projectId', 'workItemId', 'workItemName', 'category', 'priority',
+          'title', 'description', 'location', 'assignee', 'dueDate', 'status',
+          'beforePhotoIds', 'afterPhotoIds', 'remediationNote', 'closedBy', 'closedAt',
+          'authorId', 'authorName', 'memberUids', 'memberEmails', 'auditTrail',
+          'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyString(data.code, 60) &&
+        data.projectId == projectId &&
+        isOptionalString(data, 'workItemId', 128) &&
+        isOptionalString(data, 'workItemName', 250) &&
+        data.category in ['an_toan', 'chat_luong', 'thiet_ke_rfi', 'tien_do'] &&
+        data.priority in ['thap', 'trung_binh', 'cao', 'khan_cap'] &&
+        isNonEmptyString(data.title, 250) &&
+        isOptionalString(data, 'description', 3000) &&
+        isOptionalString(data, 'location', 200) &&
+        isOptionalString(data, 'assignee', 120) &&
+        isOptionalString(data, 'dueDate', 10) &&
+        data.status in ['mo', 'da_khac_phuc', 'da_dong'] &&
+        (!('beforePhotoIds' in data) || isBoundedStringList(data.beforePhotoIds, 30)) &&
+        (!('afterPhotoIds' in data) || isBoundedStringList(data.afterPhotoIds, 30)) &&
+        isOptionalString(data, 'remediationNote', 2000) &&
+        isOptionalString(data, 'closedBy', 120) &&
+        isOptionalString(data, 'closedAt', 40) &&
+        isValidId(data.authorId) &&
+        isOptionalString(data, 'authorName', 120) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        isBoundedStringList(data.memberEmails, 50) &&
+        isValidAuditField(data) &&
+        isValidSoftDeleteFields(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -453,10 +554,13 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'code', 'name', 'address', 'investor', 'supervisor', 'mainContractor',
               'subContractors', 'packageName', 'contractNo', 'startDate', 'expectedEndDate',
-              'logScope', 'memberUids', 'memberEmails', 'memberRoles', 'customCategories', 'updatedAt'
+              'logScope', 'memberUids', 'memberEmails', 'memberRoles', 'customCategories',
+              'auditTrail', 'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt', 'updatedAt'
             ]))
         );
-      allow delete: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(projectId) &&
+        (isAdmin() || existing().ownerId == request.auth.uid ||
+          ('memberRoles' in existing() && userEmail() in existing().memberRoles && existing().memberRoles[userEmail()] in ['quan_tri', 'quan_ly_du_an']));
 
       // Project Members (CDE directory by email)
       match /members/{memberId} {
@@ -498,11 +602,14 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            (canWriteProjectContent(projectId) &&
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
+            (canWriteProjectContent(projectId) && !isBeingRestored() &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'packageName', 'categoryGroup', 'categoryName', 'workName', 'zone', 'floor',
                 'axis', 'contractor', 'assignee', 'unit', 'plannedQty', 'actualQty',
-                'startDate', 'dueDate', 'status', 'checklist', 'memberUids', 'memberEmails', 'updatedAt'
+                'startDate', 'dueDate', 'status', 'checklist', 'auditTrail',
+                'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+                'memberUids', 'memberEmails', 'updatedAt'
               ])) ||
             (canManageProject(projectId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']))
@@ -511,7 +618,7 @@ service cloud.firestore {
           canManageProject(projectId);
       }
 
-      // Daily Logs
+      // Daily Logs (4-step CDE Approval + Published Lock + Soft Delete)
       match /dailyLogs/{logId} {
         allow get: if isVerified() && isValidId(projectId) && isValidId(logId) && isProjectMember(projectId);
         allow list: if hasMemberAccess(existing());
@@ -519,6 +626,7 @@ service cloud.firestore {
           isValidDailyLog(incoming(), projectId) &&
           incoming().id == logId &&
           incoming().authorId == request.auth.uid &&
+          incoming().status == 'nhap' &&
           userEmail() in incoming().memberEmails &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
@@ -532,26 +640,46 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
             (canManageProject(projectId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt'])) ||
-            (canWriteProjectContent(projectId) && existing().status != 'phat_hanh' &&
+            // Engineer / QAQC soft-delete only WIP draft
+            (canWriteProjectContent(projectId) && existing().status == 'nhap' && !isBeingRestored() && isSoftDeleteOnlyChange()) ||
+            // Content edit when NOT published (cannot directly publish unless manager)
+            (canWriteProjectContent(projectId) && existing().status in ['nhap', 'yeu_cau_sua'] &&
+              incoming().status in ['nhap', 'gui_kiem_tra'] && !isBeingRestored() &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'workDate', 'packageName', 'categoryScope', 'weather', 'temperature',
                 'siteCondition', 'entries', 'acceptanceIds', 'issues', 'stakeholderNotes',
-                'photoIds', 'reviewerName', 'status', 'version', 'revisionHistory',
+                'photoIds', 'reviewerName', 'status', 'cdeZone', 'rejectionReason',
+                'version', 'revisionHistory', 'auditTrail',
                 'memberUids', 'memberEmails', 'updatedAt'
               ])) ||
-            (canApproveProjectContent(projectId) &&
-              incoming().version == existing().version + 1 &&
+            // QA/QC review: gui_kiem_tra -> cho_duyet or yeu_cau_sua
+            (canReviewQaQc(projectId) && existing().status == 'gui_kiem_tra' &&
+              incoming().status in ['cho_duyet', 'yeu_cau_sua'] &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'reviewerName', 'version', 'revisionHistory', 'updatedAt'
+                'status', 'cdeZone', 'rejectionReason', 'reviewerName', 'revisionHistory', 'auditTrail', 'updatedAt'
+              ])) ||
+            // Manager approve & publish or reject
+            (canManageProject(projectId) && existing().status != 'phat_hanh' &&
+              incoming().status in ['phat_hanh', 'yeu_cau_sua', 'cho_duyet', 'nhap'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'cdeZone', 'rejectionReason', 'reviewerName', 'revisionHistory', 'auditTrail', 'updatedAt'
+              ])) ||
+            // Published -> Create new version (v+1 back to nhap/WIP)
+            (canWriteProjectContent(projectId) && existing().status == 'phat_hanh' &&
+              incoming().version == existing().version + 1 &&
+              incoming().status == 'nhap' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'cdeZone', 'rejectionReason', 'version', 'revisionHistory', 'auditTrail', 'updatedAt'
               ]))
           );
         allow delete: if isVerified() && isValidId(projectId) && isValidId(logId) &&
-          (isAdmin() || (canManageProject(projectId) && existing().status == 'nhap'));
+          canManageProject(projectId);
       }
 
-      // Media Assets
+      // Media Assets (ISO 19650 Zones + File Versioning + 4-Step Approval + Soft Delete)
       match /media/{mediaId} {
         allow get: if isVerified() && isValidId(projectId) && isValidId(mediaId) && isProjectMember(projectId);
         allow list: if hasMemberAccess(existing());
@@ -567,22 +695,46 @@ service cloud.firestore {
           isValidMediaAsset(incoming(), projectId) &&
           incoming().id == existing().id &&
           incoming().projectId == existing().projectId &&
-          incoming().originalUrl == existing().originalUrl &&
           incoming().uploadedBy == existing().uploadedBy &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            (canWriteProjectContent(projectId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'annotatedUrl', 'workDate', 'categoryName', 'workItemId', 'workItemName',
-                'docType', 'folderPath', 'caption', 'batchNote', 'zone', 'contractor',
-                'assignee', 'locationText', 'syncStatus', 'memberUids', 'memberEmails', 'updatedAt'
-              ])) ||
+            isAdmin() ||
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
             (canManageProject(projectId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt'])) ||
+            // Non-manager soft-delete only WIP/draft
+            (canWriteProjectContent(projectId) &&
+              (!('workflowStatus' in existing()) || existing().workflowStatus == 'nhap') &&
+              !isBeingRestored() && isSoftDeleteOnlyChange()) ||
+            // Publish / Archive / Zone override by Manager
+            (canManageProject(projectId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'cdeZone', 'workflowStatus', 'rejectionReason', 'version', 'versionHistory',
+                'originalFileName', 'originalUrl', 'previewUrl', 'annotatedUrl', 'sha256', 'sizeBytes',
+                'folderPath', 'caption', 'batchNote', 'auditTrail', 'updatedAt'
+              ])) ||
+            // QA/QC review: gui_kiem_tra -> cho_duyet or yeu_cau_sua
+            (canReviewQaQc(projectId) &&
+              ('workflowStatus' in existing()) && existing().workflowStatus == 'gui_kiem_tra' &&
+              incoming().workflowStatus in ['cho_duyet', 'yeu_cau_sua'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'cdeZone', 'workflowStatus', 'rejectionReason', 'auditTrail', 'updatedAt'
+              ])) ||
+            // Engineer/QAQC edit or upload new version (cannot directly set phat_hanh or published)
+            (canWriteProjectContent(projectId) && !isBeingRestored() &&
+              (!('workflowStatus' in incoming()) || incoming().workflowStatus in ['nhap', 'gui_kiem_tra', 'yeu_cau_sua']) &&
+              (!('cdeZone' in incoming()) || incoming().cdeZone in ['wip', 'shared']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'originalFileName', 'originalUrl', 'previewUrl', 'annotatedUrl', 'sha256', 'sizeBytes',
+                'workDate', 'categoryName', 'workItemId', 'workItemName', 'docType', 'folderPath',
+                'cdeZone', 'workflowStatus', 'rejectionReason', 'version', 'versionHistory',
+                'caption', 'batchNote', 'zone', 'contractor', 'assignee', 'locationText',
+                'syncStatus', 'auditTrail', 'memberUids', 'memberEmails', 'updatedAt'
+              ]))
           );
         allow delete: if isVerified() && isValidId(projectId) && isValidId(mediaId) &&
-          (canManageProject(projectId) || existing().uploadedBy == request.auth.uid);
+          canManageProject(projectId);
       }
 
       // Custom Folders
@@ -604,7 +756,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           (
             (canWriteProjectContent(projectId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['path', 'memberUids', 'memberEmails'])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['path', 'cdeZone', 'memberUids', 'memberEmails'])) ||
             (canManageProject(projectId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails']))
           );
@@ -612,7 +764,7 @@ service cloud.firestore {
           canManageProject(projectId);
       }
 
-      // Acceptance Records
+      // Acceptance Records (4-step CDE Approval + Published Lock + Soft Delete)
       match /acceptances/{docId} {
         allow get: if isVerified() && isValidId(projectId) && isValidId(docId) && isProjectMember(projectId);
         allow list: if hasMemberAccess(existing());
@@ -620,6 +772,7 @@ service cloud.firestore {
           isValidAcceptanceRecord(incoming(), projectId) &&
           incoming().id == docId &&
           incoming().authorId == request.auth.uid &&
+          incoming().workflowStatus == 'nhap' &&
           userEmail() in incoming().memberEmails &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
@@ -633,40 +786,55 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
             (canManageProject(projectId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt'])) ||
+            // Engineer/QAQC soft-delete WIP draft only
+            (canWriteProjectContent(projectId) && existing().workflowStatus == 'nhap' && !isBeingRestored() && isSoftDeleteOnlyChange()) ||
+            // Edit draft / send to QAQC
             (canWriteProjectContent(projectId) &&
               existing().workflowStatus in ['nhap', 'yeu_cau_sua'] &&
-              incoming().workflowStatus in ['nhap', 'gui_kiem_tra'] &&
+              incoming().workflowStatus in ['nhap', 'gui_kiem_tra'] && !isBeingRestored() &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'recordNo', 'title', 'recordDate', 'templateId', 'templateVersion',
                 'workItemId', 'workName', 'zone', 'quantityText', 'designReference',
                 'standardsApplied', 'inspectionResults', 'conclusion', 'signers',
-                'photoIds', 'linkedLogId', 'workflowStatus', 'revisionHistory',
-                'memberUids', 'memberEmails', 'updatedAt'
+                'photoIds', 'linkedLogId', 'workflowStatus', 'cdeZone', 'rejectionReason',
+                'revisionHistory', 'auditTrail', 'memberUids', 'memberEmails', 'updatedAt'
               ])) ||
-            (canApproveProjectContent(projectId) &&
-              existing().workflowStatus != 'phat_hanh' &&
+            // QA/QC review: gui_kiem_tra -> cho_duyet or yeu_cau_sua
+            (canReviewQaQc(projectId) &&
+              existing().workflowStatus == 'gui_kiem_tra' &&
+              incoming().workflowStatus in ['cho_duyet', 'yeu_cau_sua'] &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'workflowStatus', 'issuedSnapshot', 'revisionHistory', 'updatedAt'
+                'workflowStatus', 'cdeZone', 'rejectionReason', 'revisionHistory', 'auditTrail', 'updatedAt'
               ])) ||
-            (canApproveProjectContent(projectId) &&
+            // Manager approve & publish or reject
+            (canManageProject(projectId) &&
+              existing().workflowStatus != 'phat_hanh' &&
+              incoming().workflowStatus in ['phat_hanh', 'yeu_cau_sua', 'cho_duyet', 'nhap'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'workflowStatus', 'cdeZone', 'rejectionReason', 'issuedSnapshot', 'revisionHistory', 'auditTrail', 'updatedAt'
+              ])) ||
+            // Create new version after Published
+            (canWriteProjectContent(projectId) &&
               existing().workflowStatus in ['duyet_noi_bo', 'phat_hanh'] &&
               incoming().version == existing().version + 1 &&
               incoming().workflowStatus == 'nhap' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'workflowStatus', 'version', 'revisionHistory', 'updatedAt'
+                'workflowStatus', 'cdeZone', 'rejectionReason', 'version', 'revisionHistory', 'auditTrail', 'updatedAt'
               ])) ||
+            // Attach signed PDF copy
             (canWriteProjectContent(projectId) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'signatureStatus', 'signedFileUrl', 'signedFileName', 'signedVersion', 'revisionHistory', 'updatedAt'
+                'signatureStatus', 'signedFileUrl', 'signedFileName', 'signedVersion', 'revisionHistory', 'auditTrail', 'updatedAt'
               ]))
           );
         allow delete: if isVerified() && isValidId(projectId) && isValidId(docId) &&
-          (isAdmin() || (canManageProject(projectId) && existing().workflowStatus == 'nhap'));
+          canManageProject(projectId);
       }
 
-      // Document Templates
+      // Document Templates (ISO 19650 Zones + Versioning + Soft Delete)
       match /templates/{tplId} {
         allow get: if isVerified() && isValidId(projectId) && isValidId(tplId) && isProjectMember(projectId);
         allow list: if hasMemberAccess(existing());
@@ -686,16 +854,64 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            (canWriteProjectContent(projectId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'code', 'name', 'docKind', 'version', 'effectiveDate', 'approver',
-                'approvalNote', 'isApproved', 'requiredFields', 'docxUrl', 'docxFileName',
-                'fieldMappings', 'memberUids', 'memberEmails', 'updatedAt'
-              ])) ||
+            isAdmin() ||
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
             (canManageProject(projectId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'code', 'name', 'docKind', 'version', 'versionNumber', 'cdeZone',
+                'effectiveDate', 'approver', 'approvalNote', 'isApproved', 'requiredFields',
+                'docxUrl', 'docxFileName', 'fieldMappings', 'versionHistory', 'auditTrail',
+                'memberUids', 'memberEmails', 'updatedAt'
+              ])) ||
+            (canWriteProjectContent(projectId) && !isBeingRestored() &&
+              (!('cdeZone' in incoming()) || incoming().cdeZone in ['wip', 'shared']) &&
+              incoming().isApproved == existing().isApproved &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'code', 'name', 'docKind', 'version', 'versionNumber', 'cdeZone',
+                'effectiveDate', 'approvalNote', 'requiredFields',
+                'docxUrl', 'docxFileName', 'fieldMappings', 'versionHistory', 'auditTrail',
+                'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+                'memberUids', 'memberEmails', 'updatedAt'
+              ]))
           );
         allow delete: if isVerified() && isValidId(projectId) && isValidId(tplId) &&
+          canManageProject(projectId);
+      }
+
+      // Project Issues & RFI
+      match /issues/{issueId} {
+        allow get: if isVerified() && isValidId(projectId) && isValidId(issueId) && isProjectMember(projectId);
+        allow list: if hasMemberAccess(existing());
+        allow create: if isVerified() && isValidId(projectId) && isValidId(issueId) &&
+          isValidProjectIssue(incoming(), projectId) &&
+          incoming().id == issueId &&
+          incoming().authorId == request.auth.uid &&
+          userEmail() in incoming().memberEmails &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(issueId) &&
+          isValidProjectIssue(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (canManageProject(projectId) && isSoftDeleteOnlyChange()) ||
+            (canManageProject(projectId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt'])) ||
+            (canWriteProjectContent(projectId) && !isBeingRestored() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'code', 'workItemId', 'workItemName', 'category', 'priority', 'title',
+                'description', 'location', 'assignee', 'dueDate', 'status',
+                'beforePhotoIds', 'afterPhotoIds', 'remediationNote', 'closedBy', 'closedAt',
+                'auditTrail', 'deletedAt', 'deletedBy', 'deletedByName', 'deleteExpiresAt',
+                'memberUids', 'memberEmails', 'updatedAt'
+              ]))
+          );
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(issueId) &&
           canManageProject(projectId);
       }
 

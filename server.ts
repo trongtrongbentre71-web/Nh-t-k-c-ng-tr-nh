@@ -351,6 +351,30 @@ async function createServer() {
     res.sendFile(target);
   });
 
+  // Permanently delete a stored file (used when purging items from Trash Bin)
+  app.delete('/api/files/:projectId/:fileName', verifyAuthMiddleware, (req: AuthedRequest, res) => {
+    const { projectId, fileName } = req.params;
+    if (!isSafeId(projectId) || !/^[a-zA-Z0-9_\-.]{1,160}$/.test(fileName)) {
+      res.status(400).json({ error: 'Đường dẫn tệp không hợp lệ.' });
+      return;
+    }
+    const target = confinePath(UPLOAD_BASE_DIR, projectId, fileName);
+    if (!target) {
+      res.status(400).json({ error: 'Đường dẫn lưu trữ không hợp lệ.' });
+      return;
+    }
+    if (!fs.existsSync(target)) {
+      res.json({ ok: true, deleted: false, message: 'Tệp không còn tồn tại trên máy chủ.' });
+      return;
+    }
+    try {
+      fs.unlinkSync(target);
+      res.json({ ok: true, deleted: true });
+    } catch (err) {
+      res.status(500).json({ error: `Không thể xóa tệp vật lý: ${String(err)}` });
+    }
+  });
+
   // Inspect uploaded DOCX template placeholders
   app.post('/api/templates/inspect-docx', upload.single('file'), verifyAuthMiddleware, (req: AuthedRequest, res) => {
     if (!req.file) {

@@ -17,7 +17,7 @@
     },
     "Project": {
       "title": "Project",
-      "description": "Thông tin dự án xây dựng, gói thầu, các bên tham gia và danh sách phân quyền CDE theo email.",
+      "description": "Thông tin dự án xây dựng, gói thầu, phân quyền CDE theo email, nhật ký truy vết và xóa mềm 30 ngày.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -39,6 +39,11 @@
         "memberEmails": { "type": "array", "description": "Bounded list of authorized lowercase emails invited into the CDE project (max 50)." },
         "memberRoles": { "type": "object", "description": "Map of normalized lowercase email -> CDE UserRole." },
         "customCategories": { "type": "array", "description": "Bounded list of custom work category groups (max 30)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết hành động (max 100)." },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -63,7 +68,7 @@
     },
     "WorkItem": {
       "title": "WorkItem",
-      "description": "Hạng mục và công tác thi công kèm vị trí (khu vực, tầng, trục), nhà thầu, khối lượng và checklist hồ sơ.",
+      "description": "Hạng mục và công tác thi công kèm vị trí, nhà thầu, khối lượng, checklist và xóa mềm.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -87,6 +92,11 @@
         "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "memberUids": { "type": "array", "description": "Bounded UID list (max 50)." },
         "memberEmails": { "type": "array", "description": "Bounded lowercase email list (max 50)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -94,7 +104,7 @@
     },
     "DailyLog": {
       "title": "DailyLog",
-      "description": "Nhật ký thi công theo ngày nghiệp vụ (Asia/Ho_Chi_Minh), liên kết công tác, ảnh và biên bản.",
+      "description": "Nhật ký thi công theo ngày nghiệp vụ (Asia/Ho_Chi_Minh), quy trình phê duyệt 4 bước CDE, truy vết và xóa mềm.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -115,9 +125,16 @@
         "reviewerName": { "type": "string", "maxLength": 120 },
         "memberUids": { "type": "array" },
         "memberEmails": { "type": "array" },
-        "status": { "type": "string", "enum": ["nhap", "gui_kiem_tra", "yeu_cau_sua", "duyet_noi_bo", "phat_hanh"], "maxLength": 30 },
+        "status": { "type": "string", "enum": ["nhap", "gui_kiem_tra", "cho_duyet", "yeu_cau_sua", "duyet_noi_bo", "phat_hanh"], "maxLength": 30 },
+        "cdeZone": { "type": "string", "enum": ["wip", "shared", "published", "archived"], "maxLength": 20 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
         "version": { "type": "number" },
         "revisionHistory": { "type": "array", "description": "Lịch sử chỉnh sửa (max 50)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -125,7 +142,7 @@
     },
     "MediaAsset": {
       "title": "MediaAsset",
-      "description": "Metadata ảnh và tài liệu hiện trường với ID ổn định, giữ nguyên file gốc và lưu bản sao chú thích.",
+      "description": "Metadata ảnh và tài liệu theo chuẩn ISO 19650 (4 vùng CDE), quản lý phiên bản không ghi đè, phê duyệt, truy vết và xóa mềm.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -147,6 +164,12 @@
         "workItemName": { "type": "string", "maxLength": 250 },
         "docType": { "type": "string", "enum": ["anh_truoc", "anh_trong", "anh_sau", "anh_van_de", "ban_ve", "van_ban_ky_thuat", "ho_so_da_ky"], "maxLength": 40 },
         "folderPath": { "type": "string", "maxLength": 400 },
+        "cdeZone": { "type": "string", "enum": ["wip", "shared", "published", "archived"], "maxLength": 20 },
+        "workflowStatus": { "type": "string", "enum": ["nhap", "gui_kiem_tra", "cho_duyet", "yeu_cau_sua", "duyet_noi_bo", "phat_hanh"], "maxLength": 30 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "number" },
+        "versionHistory": { "type": "array", "description": "Lịch sử phiên bản tệp (v1, v2, v3..., max 50)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
         "caption": { "type": "string", "maxLength": 1000 },
         "batchNote": { "type": "string", "maxLength": 1000 },
         "zone": { "type": "string", "maxLength": 120 },
@@ -154,6 +177,10 @@
         "assignee": { "type": "string", "maxLength": 120 },
         "locationText": { "type": "string", "maxLength": 200 },
         "syncStatus": { "type": "string", "enum": ["da_dong_bo", "chua_dong_bo", "loi_tai_len"], "maxLength": 30 },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -161,12 +188,13 @@
     },
     "CustomFolder": {
       "title": "CustomFolder",
-      "description": "Thư mục bổ sung do người dùng tạo trong kho tài liệu dự án.",
+      "description": "Thư mục bổ sung trong 4 vùng ISO 19650 của kho tài liệu dự án.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "projectId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "path": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "cdeZone": { "type": "string", "enum": ["wip", "shared", "published", "archived"], "maxLength": 20 },
         "createdBy": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "memberUids": { "type": "array" },
         "memberEmails": { "type": "array" },
@@ -176,7 +204,7 @@
     },
     "AcceptanceRecord": {
       "title": "AcceptanceRecord",
-      "description": "Biên bản nghiệm thu, biên bản hiện trường, xử lý tồn tại và hồ sơ phát hành có snapshot bất biến.",
+      "description": "Biên bản nghiệm thu, quy trình phê duyệt 4 bước, khóa bản phát hành, truy vết và xóa mềm.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -198,7 +226,9 @@
         "signers": { "type": "array", "description": "Danh sách thành phần ký (max 15)." },
         "photoIds": { "type": "array", "description": "Ảnh đính kèm theo ID ổn định (max 50)." },
         "linkedLogId": { "type": "string", "maxLength": 128 },
-        "workflowStatus": { "type": "string", "enum": ["nhap", "gui_kiem_tra", "yeu_cau_sua", "duyet_noi_bo", "phat_hanh"], "maxLength": 30 },
+        "workflowStatus": { "type": "string", "enum": ["nhap", "gui_kiem_tra", "cho_duyet", "yeu_cau_sua", "duyet_noi_bo", "phat_hanh"], "maxLength": 30 },
+        "cdeZone": { "type": "string", "enum": ["wip", "shared", "published", "archived"], "maxLength": 20 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
         "signatureStatus": { "type": "string", "enum": ["chua_ky", "dang_thu_thap", "da_nhan_du_ban_ky"], "maxLength": 30 },
         "signedFileUrl": { "type": "string", "maxLength": 1000 },
         "signedFileName": { "type": "string", "maxLength": 255 },
@@ -206,9 +236,14 @@
         "version": { "type": "number" },
         "issuedSnapshot": { "type": "object", "description": "Bản chụp bất biến tại thời điểm phát hành." },
         "revisionHistory": { "type": "array", "description": "Lịch sử phiên bản và duyệt (max 50)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
         "authorId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "memberUids": { "type": "array" },
         "memberEmails": { "type": "array" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -216,7 +251,7 @@
     },
     "DocumentTemplate": {
       "title": "DocumentTemplate",
-      "description": "Biểu mẫu hồ sơ (mặc định khởi tạo hoặc mẫu DOCX tải lên của chủ đầu tư/doanh nghiệp).",
+      "description": "Biểu mẫu hồ sơ theo vùng ISO 19650, lịch sử phiên bản không ghi đè, truy vết và xóa mềm.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -225,6 +260,8 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "docKind": { "type": "string", "enum": ["nhat_ky", "bao_cao", "phieu_yeu_cau_nt", "bb_nghiem_thu_cv", "bb_nghiem_thu_vl", "bb_hien_truong", "bb_xu_ly_ton_tai", "phu_luc_anh", "khac"], "maxLength": 40 },
         "version": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "versionNumber": { "type": "number" },
+        "cdeZone": { "type": "string", "enum": ["wip", "shared", "published", "archived"], "maxLength": 20 },
         "effectiveDate": { "type": "string", "maxLength": 10 },
         "approver": { "type": "string", "maxLength": 120 },
         "approvalNote": { "type": "string", "maxLength": 300 },
@@ -232,14 +269,57 @@
         "requiredFields": { "type": "array", "description": "Danh sách mã trường bắt buộc (max 30)." },
         "docxUrl": { "type": "string", "maxLength": 1000 },
         "docxFileName": { "type": "string", "maxLength": 255 },
-        "fieldMappings": { "type": "array", "description": "Ghép trường placeholder DOCX với trường dữ liệu hệ thống (max 60)." },
+        "fieldMappings": { "type": "array", "description": "Ghép trường placeholder DOCX (max 60)." },
+        "versionHistory": { "type": "array", "description": "Lịch sử phiên bản biểu mẫu (max 50)." },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
         "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "memberUids": { "type": "array" },
         "memberEmails": { "type": "array" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "projectId", "code", "name", "docKind", "version", "isApproved", "ownerId", "memberUids", "memberEmails", "createdAt", "updatedAt"]
+    },
+    "ProjectIssue": {
+      "title": "ProjectIssue",
+      "description": "Tồn tại hiện trường & RFI (An toàn, Chất lượng, Thiết kế/RFI, Tiến độ) gắn ảnh trước/sau khắc phục, truy vết và xóa mềm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "projectId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "workItemId": { "type": "string", "maxLength": 128 },
+        "workItemName": { "type": "string", "maxLength": 250 },
+        "category": { "type": "string", "enum": ["an_toan", "chat_luong", "thiet_ke_rfi", "tien_do"], "maxLength": 30 },
+        "priority": { "type": "string", "enum": ["thap", "trung_binh", "cao", "khan_cap"], "maxLength": 20 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "location": { "type": "string", "maxLength": 200 },
+        "assignee": { "type": "string", "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["mo", "da_khac_phuc", "da_dong"], "maxLength": 30 },
+        "beforePhotoIds": { "type": "array", "description": "Ảnh ghi nhận tồn tại (max 30)." },
+        "afterPhotoIds": { "type": "array", "description": "Ảnh sau khi khắc phục (max 30)." },
+        "remediationNote": { "type": "string", "maxLength": 2000 },
+        "closedBy": { "type": "string", "maxLength": 120 },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "authorId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "memberUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "auditTrail": { "type": "array", "description": "Nhật ký truy vết (max 100)." },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "deleteExpiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "projectId", "category", "priority", "title", "status", "authorId", "memberUids", "memberEmails", "createdAt", "updatedAt"]
     },
     "LegalBasis": {
       "title": "LegalBasis",
@@ -288,7 +368,7 @@
     },
     "/projects/{projectId}/media/{mediaId}": {
       "schema": { "$ref": "#/entities/MediaAsset" },
-      "description": "Ảnh hiện trường và tài liệu dự án với ID ổn định."
+      "description": "Ảnh hiện trường và tài liệu dự án theo 4 vùng CDE và quản lý phiên bản."
     },
     "/projects/{projectId}/folders/{folderId}": {
       "schema": { "$ref": "#/entities/CustomFolder" },
@@ -301,6 +381,10 @@
     "/projects/{projectId}/templates/{tplId}": {
       "schema": { "$ref": "#/entities/DocumentTemplate" },
       "description": "Bộ biểu mẫu áp dụng riêng cho dự án."
+    },
+    "/projects/{projectId}/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/ProjectIssue" },
+      "description": "Danh sách tồn tại hiện trường & RFI của dự án."
     },
     "/projects/{projectId}/legalBases/{basisId}": {
       "schema": { "$ref": "#/entities/LegalBasis" },
