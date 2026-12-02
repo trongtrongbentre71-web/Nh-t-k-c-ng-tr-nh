@@ -1,0 +1,6 @@
+{
+  "name": "BIC Construction Hub",
+  "description": "Nền tảng quản lý thi công xây dựng đa dự án, ảnh hiện trường theo ngày, nhật ký thi công, nghiệm thu và xuất hồ sơ theo biểu mẫu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

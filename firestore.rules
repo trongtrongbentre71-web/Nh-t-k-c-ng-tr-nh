@@ -1,0 +1,655 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'buitienphat234@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || data[key] == null || data[key] is number;
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isBoundedStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
+    }
+
+    function isBoundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+
+    function projectPath(projectId) {
+      return /databases/$(database)/documents/projects/$(projectId);
+    }
+
+    function projectExists(projectId) {
+      return exists(projectPath(projectId));
+    }
+
+    function projectData(projectId) {
+      return get(projectPath(projectId)).data;
+    }
+
+    function isProjectOwner(projectId) {
+      return isVerified() && projectExists(projectId) && projectData(projectId).ownerId == request.auth.uid;
+    }
+
+    function isProjectMember(projectId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        (projectExists(projectId) && request.auth.uid in projectData(projectId).memberUids)
+      );
+    }
+
+    function memberRole(projectId) {
+      let mPath = /databases/$(database)/documents/projects/$(projectId)/members/$(request.auth.uid);
+      return exists(mPath) ? get(mPath).data.role : '';
+    }
+
+    function canWriteProjectContent(projectId) {
+      return isVerified() && (
+        isAdmin() ||
+        isProjectOwner(projectId) ||
+        (isProjectMember(projectId) && memberRole(projectId) in ['quan_tri', 'quan_ly_du_an', 'ky_su', 'qa_qc'])
+      );
+    }
+
+    function canApproveProjectContent(projectId) {
+      return isVerified() && (
+        isAdmin() ||
+        isProjectOwner(projectId) ||
+        (isProjectMember(projectId) && memberRole(projectId) in ['quan_tri', 'quan_ly_du_an', 'qa_qc'])
+      );
+    }
+
+    // Entity Validators
+    function isValidCompanySettings(data) {
+      return data.keys().hasAll(['appName', 'companyName', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['appName', 'companyName', 'logoUrl', 'reminderTime', 'reminderEnabled', 'ownerId', 'updatedAt']) &&
+        isNonEmptyString(data.appName, 120) &&
+        isNonEmptyString(data.companyName, 200) &&
+        isOptionalString(data, 'logoUrl', 2000) &&
+        (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.size() <= 5 && data.reminderTime.matches('^[0-2][0-9]:[0-5][0-9]$'))) &&
+        (!('reminderEnabled' in data) || data.reminderEnabled is bool) &&
+        isValidId(data.ownerId) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'address', 'investor', 'supervisor', 'mainContractor',
+          'subContractors', 'packageName', 'contractNo', 'startDate', 'expectedEndDate',
+          'logScope', 'ownerId', 'memberUids', 'customCategories', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyString(data.code, 60) &&
+        isNonEmptyString(data.name, 200) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'investor', 200) &&
+        isOptionalString(data, 'supervisor', 200) &&
+        isOptionalString(data, 'mainContractor', 200) &&
+        isOptionalString(data, 'subContractors', 300) &&
+        isOptionalString(data, 'packageName', 200) &&
+        isOptionalString(data, 'contractNo', 100) &&
+        (!('startDate' in data) || data.startDate == '' || isValidDateStr(data.startDate)) &&
+        (!('expectedEndDate' in data) || data.expectedEndDate == '' || isValidDateStr(data.expectedEndDate)) &&
+        (!('logScope' in data) || data.logScope in ['gop_goi_thau', 'tach_hang_muc']) &&
+        isValidId(data.ownerId) &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 && data.memberUids[0] is string &&
+        (!('customCategories' in data) || isBoundedStringList(data.customCategories, 30)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectMember(data, projectId, memberUid) {
+      return data.keys().hasAll(['uid', 'projectId', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'projectId', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.uid == memberUid &&
+        isValidId(data.uid) &&
+        data.projectId == projectId &&
+        isNonEmptyString(data.displayName, 120) &&
+        data.role in ['quan_tri', 'quan_ly_du_an', 'ky_su', 'qa_qc', 'cdt_tvgs', 'chi_xem'] &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkItem(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'categoryGroup', 'categoryName', 'workName', 'status', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'packageName', 'categoryGroup', 'categoryName', 'workName',
+          'zone', 'floor', 'axis', 'contractor', 'assignee', 'unit', 'plannedQty', 'actualQty',
+          'startDate', 'dueDate', 'status', 'checklist', 'ownerId', 'memberUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isOptionalString(data, 'packageName', 200) &&
+        isNonEmptyString(data.categoryGroup, 80) &&
+        isNonEmptyString(data.categoryName, 150) &&
+        isNonEmptyString(data.workName, 250) &&
+        isOptionalString(data, 'zone', 120) &&
+        isOptionalString(data, 'floor', 60) &&
+        isOptionalString(data, 'axis', 60) &&
+        isOptionalString(data, 'contractor', 150) &&
+        isOptionalString(data, 'assignee', 120) &&
+        isOptionalString(data, 'unit', 30) &&
+        isOptionalNumber(data, 'plannedQty') &&
+        isOptionalNumber(data, 'actualQty') &&
+        isOptionalString(data, 'startDate', 10) &&
+        isOptionalString(data, 'dueDate', 10) &&
+        data.status in ['chua_bat_dau', 'dang_thi_cong', 'cho_nghiem_thu', 'hoan_thanh', 'qua_han'] &&
+        (!('checklist' in data) || isBoundedList(data.checklist, 40)) &&
+        isValidId(data.ownerId) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'workDate', 'authorId', 'memberUids', 'status', 'version', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'workDate', 'packageName', 'categoryScope', 'weather', 'temperature',
+          'siteCondition', 'entries', 'acceptanceIds', 'issues', 'stakeholderNotes', 'photoIds',
+          'authorId', 'authorName', 'reviewerName', 'memberUids', 'status', 'version', 'revisionHistory',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isValidDateStr(data.workDate) &&
+        isOptionalString(data, 'packageName', 200) &&
+        isOptionalString(data, 'categoryScope', 150) &&
+        isOptionalString(data, 'weather', 150) &&
+        isOptionalString(data, 'temperature', 40) &&
+        isOptionalString(data, 'siteCondition', 500) &&
+        (!('entries' in data) || isBoundedList(data.entries, 50)) &&
+        (!('acceptanceIds' in data) || isBoundedStringList(data.acceptanceIds, 30)) &&
+        (!('issues' in data) || isBoundedList(data.issues, 30)) &&
+        isOptionalString(data, 'stakeholderNotes', 3000) &&
+        (!('photoIds' in data) || isBoundedStringList(data.photoIds, 100)) &&
+        isValidId(data.authorId) &&
+        isOptionalString(data, 'authorName', 120) &&
+        isOptionalString(data, 'reviewerName', 120) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.status in ['nhap', 'gui_kiem_tra', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        data.version is number && data.version >= 1 &&
+        (!('revisionHistory' in data) || isBoundedList(data.revisionHistory, 50)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'originalFileName', 'originalUrl', 'uploadedBy', 'memberUids', 'workDate', 'docType', 'folderPath', 'syncStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'originalFileName', 'originalUrl', 'previewUrl', 'annotatedUrl',
+          'sha256', 'sizeBytes', 'uploadedBy', 'uploadedByName', 'memberUids', 'capturedAt',
+          'workDate', 'categoryName', 'workItemId', 'workItemName', 'docType', 'folderPath',
+          'caption', 'batchNote', 'zone', 'contractor', 'assignee', 'locationText', 'syncStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isNonEmptyString(data.originalFileName, 255) &&
+        isNonEmptyString(data.originalUrl, 1000) &&
+        isOptionalString(data, 'previewUrl', 1000) &&
+        isOptionalString(data, 'annotatedUrl', 1000) &&
+        isOptionalString(data, 'sha256', 128) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 25000000)) &&
+        isValidId(data.uploadedBy) &&
+        isOptionalString(data, 'uploadedByName', 120) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        isOptionalString(data, 'capturedAt', 40) &&
+        isValidDateStr(data.workDate) &&
+        isOptionalString(data, 'categoryName', 150) &&
+        isOptionalString(data, 'workItemId', 128) &&
+        isOptionalString(data, 'workItemName', 250) &&
+        data.docType in ['anh_truoc', 'anh_trong', 'anh_sau', 'anh_van_de', 'ban_ve', 'van_ban_ky_thuat', 'ho_so_da_ky'] &&
+        isNonEmptyString(data.folderPath, 400) &&
+        isOptionalString(data, 'caption', 1000) &&
+        isOptionalString(data, 'batchNote', 1000) &&
+        isOptionalString(data, 'zone', 120) &&
+        isOptionalString(data, 'contractor', 150) &&
+        isOptionalString(data, 'assignee', 120) &&
+        isOptionalString(data, 'locationText', 200) &&
+        data.syncStatus in ['da_dong_bo', 'chua_dong_bo', 'loi_tai_len'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomFolder(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'path', 'createdBy', 'memberUids', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'projectId', 'path', 'createdBy', 'memberUids', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isNonEmptyString(data.path, 400) &&
+        isValidId(data.createdBy) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAcceptanceRecord(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'recordNo', 'docKind', 'title', 'recordDate', 'workflowStatus', 'signatureStatus', 'version', 'authorId', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'recordNo', 'docKind', 'title', 'recordDate', 'templateId',
+          'templateVersion', 'workItemId', 'workName', 'zone', 'quantityText', 'designReference',
+          'standardsApplied', 'inspectionResults', 'conclusion', 'signers', 'photoIds',
+          'linkedLogId', 'workflowStatus', 'signatureStatus', 'signedFileUrl', 'signedFileName',
+          'signedVersion', 'version', 'issuedSnapshot', 'revisionHistory', 'authorId', 'memberUids',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isNonEmptyString(data.recordNo, 100) &&
+        data.docKind in ['nhat_ky', 'bao_cao', 'phieu_yeu_cau_nt', 'bb_nghiem_thu_cv', 'bb_nghiem_thu_vl', 'bb_hien_truong', 'bb_xu_ly_ton_tai', 'phu_luc_anh'] &&
+        isNonEmptyString(data.title, 250) &&
+        isValidDateStr(data.recordDate) &&
+        isOptionalString(data, 'templateId', 128) &&
+        isOptionalString(data, 'templateVersion', 40) &&
+        isOptionalString(data, 'workItemId', 128) &&
+        isOptionalString(data, 'workName', 250) &&
+        isOptionalString(data, 'zone', 150) &&
+        isOptionalString(data, 'quantityText', 120) &&
+        isOptionalString(data, 'designReference', 500) &&
+        isOptionalString(data, 'standardsApplied', 500) &&
+        isOptionalString(data, 'inspectionResults', 2000) &&
+        isOptionalString(data, 'conclusion', 1000) &&
+        (!('signers' in data) || isBoundedList(data.signers, 15)) &&
+        (!('photoIds' in data) || isBoundedStringList(data.photoIds, 50)) &&
+        isOptionalString(data, 'linkedLogId', 128) &&
+        data.workflowStatus in ['nhap', 'gui_kiem_tra', 'yeu_cau_sua', 'duyet_noi_bo', 'phat_hanh'] &&
+        data.signatureStatus in ['chua_ky', 'dang_thu_thap', 'da_nhan_du_ban_ky'] &&
+        isOptionalString(data, 'signedFileUrl', 1000) &&
+        isOptionalString(data, 'signedFileName', 255) &&
+        isOptionalNumber(data, 'signedVersion') &&
+        data.version is number && data.version >= 1 &&
+        (!('issuedSnapshot' in data) || data.issuedSnapshot == null || data.issuedSnapshot is map) &&
+        (!('revisionHistory' in data) || isBoundedList(data.revisionHistory, 50)) &&
+        isValidId(data.authorId) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentTemplate(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'code', 'name', 'docKind', 'version', 'isApproved', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'code', 'name', 'docKind', 'version', 'effectiveDate', 'approver',
+          'approvalNote', 'isApproved', 'requiredFields', 'docxUrl', 'docxFileName',
+          'fieldMappings', 'ownerId', 'memberUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        isNonEmptyString(data.code, 60) &&
+        isNonEmptyString(data.name, 200) &&
+        data.docKind in ['nhat_ky', 'bao_cao', 'phieu_yeu_cau_nt', 'bb_nghiem_thu_cv', 'bb_nghiem_thu_vl', 'bb_hien_truong', 'bb_xu_ly_ton_tai', 'phu_luc_anh', 'khac'] &&
+        isNonEmptyString(data.version, 30) &&
+        isOptionalString(data, 'effectiveDate', 10) &&
+        isOptionalString(data, 'approver', 120) &&
+        isOptionalString(data, 'approvalNote', 300) &&
+        data.isApproved is bool &&
+        (!('requiredFields' in data) || isBoundedStringList(data.requiredFields, 30)) &&
+        isOptionalString(data, 'docxUrl', 1000) &&
+        isOptionalString(data, 'docxFileName', 255) &&
+        (!('fieldMappings' in data) || isBoundedList(data.fieldMappings, 60)) &&
+        isValidId(data.ownerId) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLegalBasis(data, projectId) {
+      return data.keys().hasAll(['id', 'projectId', 'basisType', 'title', 'verificationStatus', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'basisType', 'title', 'referenceCode', 'sourceUrlOrDoc',
+          'verificationStatus', 'verifiedAt', 'verifiedBy', 'scopeNote', 'ownerId', 'memberUids',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.projectId == projectId &&
+        data.basisType in ['phap_luat', 'tieu_chuan', 'thiet_ke', 'hop_dong', 'noi_bo', 'chu_dau_tu'] &&
+        isNonEmptyString(data.title, 250) &&
+        isOptionalString(data, 'referenceCode', 120) &&
+        isOptionalString(data, 'sourceUrlOrDoc', 500) &&
+        data.verificationStatus in ['chua_xac_minh', 'da_xac_minh', 'het_hieu_luc'] &&
+        isOptionalString(data, 'verifiedAt', 30) &&
+        isOptionalString(data, 'verifiedBy', 120) &&
+        isOptionalString(data, 'scopeNote', 500) &&
+        isValidId(data.ownerId) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Connection test doc (read-only ping)
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Company settings per owner
+    match /companySettings/{settingsId} {
+      allow get: if isSignedIn() && isValidId(settingsId) && (settingsId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(settingsId) && settingsId == request.auth.uid &&
+        isValidCompanySettings(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(settingsId) &&
+        isValidCompanySettings(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'companyName', 'logoUrl', 'reminderTime', 'reminderEnabled', 'updatedAt']);
+    }
+
+    // Projects
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && (isAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+      allow create: if isVerified() && isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().id == projectId &&
+        incoming().ownerId == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'name', 'address', 'investor', 'supervisor', 'mainContractor',
+              'subContractors', 'packageName', 'contractNo', 'startDate', 'expectedEndDate',
+              'logScope', 'memberUids', 'customCategories', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Project Members
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(memberUid) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid || existing().addedBy == request.auth.uid);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(memberUid) &&
+          isValidProjectMember(incoming(), projectId, memberUid) &&
+          incoming().addedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isAdmin() || isProjectOwner(projectId));
+        allow update: if isVerified() && isValidId(projectId) && isValidId(memberUid) &&
+          isValidProjectMember(incoming(), projectId, memberUid) &&
+          incoming().uid == existing().uid &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isProjectOwner(projectId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(memberUid) && (isAdmin() || isProjectOwner(projectId));
+      }
+
+      // Work Items
+      match /workItems/{itemId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(itemId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(itemId) &&
+          isValidWorkItem(incoming(), projectId) &&
+          incoming().id == itemId &&
+          incoming().ownerId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(itemId) &&
+          isValidWorkItem(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'packageName', 'categoryGroup', 'categoryName', 'workName', 'zone', 'floor',
+            'axis', 'contractor', 'assignee', 'unit', 'plannedQty', 'actualQty',
+            'startDate', 'dueDate', 'status', 'checklist', 'memberUids', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(itemId) &&
+          (isAdmin() || isProjectOwner(projectId));
+      }
+
+      // Daily Logs
+      match /dailyLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(logId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(logId) &&
+          isValidDailyLog(incoming(), projectId) &&
+          incoming().id == logId &&
+          incoming().authorId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(logId) &&
+          isValidDailyLog(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (canWriteProjectContent(projectId) && existing().status != 'phat_hanh' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'workDate', 'packageName', 'categoryScope', 'weather', 'temperature',
+                'siteCondition', 'entries', 'acceptanceIds', 'issues', 'stakeholderNotes',
+                'photoIds', 'reviewerName', 'status', 'version', 'revisionHistory', 'memberUids', 'updatedAt'
+              ])) ||
+            (canApproveProjectContent(projectId) &&
+              incoming().version == existing().version + 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'reviewerName', 'version', 'revisionHistory', 'updatedAt'
+              ]))
+          );
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(logId) &&
+          (isAdmin() || (isProjectOwner(projectId) && existing().status == 'nhap'));
+      }
+
+      // Media Assets
+      match /media/{mediaId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(mediaId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(mediaId) &&
+          isValidMediaAsset(incoming(), projectId) &&
+          incoming().id == mediaId &&
+          incoming().uploadedBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(mediaId) &&
+          isValidMediaAsset(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().originalUrl == existing().originalUrl &&
+          incoming().uploadedBy == existing().uploadedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'annotatedUrl', 'workDate', 'categoryName', 'workItemId', 'workItemName',
+            'docType', 'folderPath', 'caption', 'batchNote', 'zone', 'contractor',
+            'assignee', 'locationText', 'syncStatus', 'memberUids', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(mediaId) &&
+          (isAdmin() || isProjectOwner(projectId) || existing().uploadedBy == request.auth.uid);
+      }
+
+      // Custom Folders
+      match /folders/{folderId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(folderId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(folderId) &&
+          isValidCustomFolder(incoming(), projectId) &&
+          incoming().id == folderId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(folderId) &&
+          isValidCustomFolder(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          canWriteProjectContent(projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['path', 'memberUids']);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(folderId) &&
+          (isAdmin() || isProjectOwner(projectId));
+      }
+
+      // Acceptance Records
+      match /acceptances/{docId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(docId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(docId) &&
+          isValidAcceptanceRecord(incoming(), projectId) &&
+          incoming().id == docId &&
+          incoming().authorId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(docId) &&
+          isValidAcceptanceRecord(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (canWriteProjectContent(projectId) &&
+              existing().workflowStatus in ['nhap', 'yeu_cau_sua'] &&
+              incoming().workflowStatus in ['nhap', 'gui_kiem_tra'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'recordNo', 'title', 'recordDate', 'templateId', 'templateVersion',
+                'workItemId', 'workName', 'zone', 'quantityText', 'designReference',
+                'standardsApplied', 'inspectionResults', 'conclusion', 'signers',
+                'photoIds', 'linkedLogId', 'workflowStatus', 'revisionHistory', 'memberUids', 'updatedAt'
+              ])) ||
+            (canApproveProjectContent(projectId) &&
+              existing().workflowStatus != 'phat_hanh' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'workflowStatus', 'issuedSnapshot', 'revisionHistory', 'updatedAt'
+              ])) ||
+            (canApproveProjectContent(projectId) &&
+              existing().workflowStatus in ['duyet_noi_bo', 'phat_hanh'] &&
+              incoming().version == existing().version + 1 &&
+              incoming().workflowStatus == 'nhap' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'workflowStatus', 'version', 'revisionHistory', 'updatedAt'
+              ])) ||
+            (canWriteProjectContent(projectId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'signatureStatus', 'signedFileUrl', 'signedFileName', 'signedVersion', 'revisionHistory', 'updatedAt'
+              ]))
+          );
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(docId) &&
+          (isAdmin() || (isProjectOwner(projectId) && existing().workflowStatus == 'nhap'));
+      }
+
+      // Document Templates
+      match /templates/{tplId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(tplId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(tplId) &&
+          isValidDocumentTemplate(incoming(), projectId) &&
+          incoming().id == tplId &&
+          incoming().ownerId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(tplId) &&
+          isValidDocumentTemplate(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'docKind', 'version', 'effectiveDate', 'approver',
+            'approvalNote', 'isApproved', 'requiredFields', 'docxUrl', 'docxFileName',
+            'fieldMappings', 'memberUids', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(tplId) &&
+          (isAdmin() || isProjectOwner(projectId));
+      }
+
+      // Legal Bases
+      match /legalBases/{basisId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(basisId) && isProjectMember(projectId);
+        allow list: if isSignedIn() && (isAdmin() || request.auth.uid in existing().memberUids);
+        allow create: if isVerified() && isValidId(projectId) && isValidId(basisId) &&
+          isValidLegalBasis(incoming(), projectId) &&
+          incoming().id == basisId &&
+          incoming().ownerId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId);
+        allow update: if isVerified() && isValidId(projectId) && isValidId(basisId) &&
+          isValidLegalBasis(incoming(), projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canWriteProjectContent(projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'basisType', 'title', 'referenceCode', 'sourceUrlOrDoc',
+            'verificationStatus', 'verifiedAt', 'verifiedBy', 'scopeNote', 'memberUids', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(basisId) &&
+          (isAdmin() || isProjectOwner(projectId));
+      }
+    }
+  }
+}
